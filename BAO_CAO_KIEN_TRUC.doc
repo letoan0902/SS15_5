@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>Báo cáo thiết kế kiến trúc - Module Voucher Flash Sale</title>
+    <style>
+        body { font-family: Arial, sans-serif; line-height: 1.45; color: #111827; }
+        h1, h2, h3 { color: #1f2937; }
+        table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+        th, td { border: 1px solid #9ca3af; padding: 8px; text-align: left; }
+        th { background: #e5e7eb; }
+        code, pre { background: #f3f4f6; padding: 2px 4px; }
+        pre { padding: 10px; white-space: pre-wrap; }
+    </style>
+</head>
+<body>
+<h1>Báo cáo thiết kế kiến trúc - Module Voucher Flash Sale</h1>
+
+<h2>1. Vấn đề cần giải quyết</h2>
+<p>
+    Chiến dịch "Flash Sale Giờ Vàng" phát hành mã giảm giá số lượng rất ít,
+    ví dụ <code>IPHONE_1K</code> chỉ có 10 lượt sử dụng. Khi nhiều người dùng cùng bấm
+    "Áp dụng mã" tại cùng một thời điểm, hệ thống cũ có thể cho nhiều request cùng đọc
+    thấy voucher vẫn còn lượt, sau đó cùng ghi thành công. Đây là lỗi race condition.
+</p>
+<ul>
+    <li>Không được dùng quá tổng số lượt của voucher.</li>
+    <li>Một người dùng chỉ được dùng một voucher một lần.</li>
+    <li>Voucher INACTIVE, chưa tới thời gian sử dụng hoặc đã hết hạn phải bị từ chối.</li>
+    <li>Khi có tranh chấp dữ liệu, hệ thống không trả lỗi 500 mà hiển thị thông báo thân thiện ở trang giỏ hàng.</li>
+</ul>
+
+<h2>2. Thiết kế CSDL</h2>
+<h3>ERD dạng chữ</h3>
+<pre>
+users (1) -------- (n) user_vouchers (n) -------- (1) vouchers
+
+users:
+- id PK
+- full_name
+- email UK
+
+vouchers:
+- id PK
+- code UK
+- name
+- discount_amount
+- total_quantity
+- used_quantity
+- status
+- start_at
+- end_at
+
+user_vouchers:
+- id PK
+- user_id FK
+- voucher_id FK
+- used_at
+- unique(user_id, voucher_id)
+</pre>
+
+<table>
+    <tr>
+        <th>Bảng</th>
+        <th>Vai trò</th>
+    </tr>
+    <tr>
+        <td>users</td>
+        <td>Lưu thông tin người dùng áp mã</td>
+    </tr>
+    <tr>
+        <td>vouchers</td>
+        <td>Lưu mã voucher, số lượng tổng, số lượng đã dùng, trạng thái, hạn sử dụng</td>
+    </tr>
+    <tr>
+        <td>user_vouchers</td>
+        <td>Lưu lịch sử người dùng đã áp voucher nào</td>
+    </tr>
+</table>
+
+<h3>Ràng buộc quan trọng</h3>
+<table>
+    <tr>
+        <th>Ràng buộc</th>
+        <th>Mục đích</th>
+    </tr>
+    <tr>
+        <td>vouchers.code unique</td>
+        <td>Không cho trùng mã voucher</td>
+    </tr>
+    <tr>
+        <td>users.email unique</td>
+        <td>Không cho trùng email người dùng</td>
+    </tr>
+    <tr>
+        <td>unique(user_id, voucher_id)</td>
+        <td>Chặn một user dùng lại cùng một voucher</td>
+    </tr>
+    <tr>
+        <td>@ManyToOne, @OneToMany</td>
+        <td>Thiết lập quan hệ JPA giữa User, Voucher và UserVoucher</td>
+    </tr>
+</table>
+
+<h2>3. Vì sao xảy ra race condition</h2>
+<ol>
+    <li>Cả 10 request cùng đọc <code>used_quantity = 9</code>, <code>total_quantity = 10</code>.</li>
+    <li>Cả 10 request đều thấy voucher còn lượt.</li>
+    <li>Cả 10 request cùng tăng <code>used_quantity</code> và lưu lịch sử.</li>
+    <li>Kết quả có nhiều hơn 1 người dùng áp thành công dù voucher chỉ còn 1 lượt.</li>
+</ol>
+<p>
+    Lỗi xảy ra vì thao tác kiểm tra "còn lượt không" và thao tác ghi "tăng số lượt đã dùng"
+    không được bảo vệ trong môi trường nhiều request đồng thời.
+</p>
+
+<h2>4. Chiến lược xử lý concurrency</h2>
+<table>
+    <tr>
+        <th>Chiến lược</th>
+        <th>Cách làm</th>
+        <th>Ưu điểm</th>
+        <th>Nhược điểm</th>
+    </tr>
+    <tr>
+        <td>Optimistic Locking</td>
+        <td>Thêm @Version vào entity. Transaction commit sau sẽ lỗi version nếu dữ liệu đã bị sửa.</td>
+        <td>Phù hợp hệ thống ít va chạm, không giữ lock lâu.</td>
+        <td>Flash Sale có va chạm cao, nhiều request sẽ thất bại và phải retry.</td>
+    </tr>
+    <tr>
+        <td>Pessimistic Locking</td>
+        <td>Dùng @Lock(LockModeType.PESSIMISTIC_WRITE) để khóa dòng voucher khi đọc.</td>
+        <td>Phù hợp voucher số lượng rất ít, cần đảm bảo tuyệt đối không vượt lượt.</td>
+        <td>Request sau phải chờ request trước commit.</td>
+    </tr>
+</table>
+
+<h3>Lựa chọn</h3>
+<p><strong>Chọn PESSIMISTIC_WRITE.</strong></p>
+<p>
+    Bài toán có số lượng voucher cực ít và lượng request cùng lúc rất cao. Khi request đầu tiên
+    khóa dòng voucher <code>IPHONE_1K</code>, các request khác phải chờ. Sau khi request đầu commit,
+    request kế tiếp đọc dữ liệu mới nhất rồi kiểm tra lại số lượt còn lại.
+</p>
+<pre>
+@Lock(LockModeType.PESSIMISTIC_WRITE)
+@Query("SELECT v FROM Voucher v WHERE v.code = :code")
+Optional&lt;Voucher&gt; findByCodeForUpdate(@Param("code") String code);
+</pre>
+<p>
+    Service được đặt <code>@Transactional</code>, nên lock giữ từ lúc đọc voucher tới khi cập nhật
+    <code>used_quantity</code> và lưu <code>user_vouchers</code> xong.
+</p>
+
+<h2>5. Luồng xử lý nghiệp vụ</h2>
+<ol>
+    <li>Controller nhận <code>userId</code> và <code>voucherCode</code> từ form.</li>
+    <li>Controller gọi <code>voucherService.applyVoucher(userId, voucherCode)</code> trong try-catch.</li>
+    <li>Service mở transaction.</li>
+    <li>Service tìm user.</li>
+    <li>Service tìm voucher bằng <code>findByCodeForUpdate</code>, lúc này DB khóa dòng voucher.</li>
+    <li>Service kiểm tra voucher tồn tại, ACTIVE, còn hạn, user chưa dùng, voucher còn lượt.</li>
+    <li>Nếu hợp lệ, tăng <code>used_quantity</code> và thêm bản ghi vào <code>user_vouchers</code>.</li>
+    <li>Nếu lỗi nghiệp vụ hoặc lỗi tranh chấp dữ liệu, Controller bắt exception và trả về lại <code>cart.html</code>.</li>
+</ol>
+
+<h2>6. Các file chính đã triển khai</h2>
+<table>
+    <tr>
+        <th>Nhóm</th>
+        <th>File</th>
+    </tr>
+    <tr>
+        <td>Entity</td>
+        <td>model/User.java, model/Voucher.java, model/UserVoucher.java, model/VoucherStatus.java</td>
+    </tr>
+    <tr>
+        <td>Repository</td>
+        <td>repository/IUserRepository.java, repository/IVoucherRepository.java, repository/IUserVoucherRepository.java</td>
+    </tr>
+    <tr>
+        <td>Service</td>
+        <td>service/IVoucherService.java, service/impl/VoucherServiceImpl.java</td>
+    </tr>
+    <tr>
+        <td>Controller</td>
+        <td>controller/VoucherController.java</td>
+    </tr>
+    <tr>
+        <td>View</td>
+        <td>src/main/resources/templates/cart.html</td>
+    </tr>
+</table>
+
+<h2>7. Kết luận</h2>
+<p>Thiết kế này giải quyết các bẫy chính của đề bài:</p>
+<ul>
+    <li>Không vượt quá số lượng voucher nhờ khóa PESSIMISTIC_WRITE.</li>
+    <li>Không cho một user dùng lại một voucher nhờ kiểm tra service và unique constraint.</li>
+    <li>Chặn voucher INACTIVE, chưa tới hạn hoặc đã hết hạn tại service.</li>
+    <li>Controller bắt exception và trả về view giỏ hàng với thông báo thân thiện.</li>
+</ul>
+</body>
+</html>

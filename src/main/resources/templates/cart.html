@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Giỏ hàng - Áp dụng voucher</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            background: #f5f6f8;
+            color: #1f2937;
+        }
+
+        .container {
+            max-width: 1100px;
+            margin: 0 auto;
+            padding: 24px;
+        }
+
+        .section {
+            background: #ffffff;
+            border: 1px solid #e5e7eb;
+            border-radius: 6px;
+            padding: 20px;
+            margin-bottom: 18px;
+        }
+
+        h1, h2 {
+            margin-top: 0;
+        }
+
+        label {
+            display: block;
+            font-weight: bold;
+            margin-bottom: 6px;
+        }
+
+        input, select {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 10px;
+            border: 1px solid #cbd5e1;
+            border-radius: 4px;
+            margin-bottom: 14px;
+        }
+
+        button {
+            border: none;
+            border-radius: 4px;
+            padding: 10px 16px;
+            background: #dc2626;
+            color: #ffffff;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            border-bottom: 1px solid #e5e7eb;
+            padding: 10px;
+            text-align: left;
+        }
+
+        th {
+            background: #f8fafc;
+        }
+
+        .message {
+            padding: 12px;
+            border-radius: 4px;
+            margin-bottom: 16px;
+        }
+
+        .success {
+            background: #dcfce7;
+            color: #166534;
+            border: 1px solid #86efac;
+        }
+
+        .error {
+            background: #fee2e2;
+            color: #991b1b;
+            border: 1px solid #fecaca;
+        }
+
+        .badge {
+            display: inline-block;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: bold;
+        }
+
+        .active {
+            background: #dcfce7;
+            color: #166534;
+        }
+
+        .inactive {
+            background: #e5e7eb;
+            color: #374151;
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>Giỏ hàng - Flash Sale Giờ Vàng</h1>
+
+    <div th:if="${message}"
+         th:class="|message ${success ? 'success' : 'error'}|"
+         th:text="${message}">
+    </div>
+
+    <div class="section">
+        <h2>Áp dụng mã giảm giá</h2>
+        <form th:action="@{/apply-voucher}" method="post">
+            <label for="userId">Người dùng</label>
+            <select id="userId" name="userId" required>
+                <option th:each="u : ${users}"
+                        th:value="${u.id}"
+                        th:text="${u.fullName + ' - ' + u.email}"
+                        th:selected="${selectedUserId != null and selectedUserId == u.id}">
+                </option>
+            </select>
+
+            <label for="voucherCode">Mã voucher</label>
+            <input id="voucherCode"
+                   name="voucherCode"
+                   type="text"
+                   placeholder="VD: IPHONE_1K"
+                   th:value="${voucherCode}"
+                   required>
+
+            <button type="submit">Áp dụng mã</button>
+        </form>
+    </div>
+
+    <div class="section">
+        <h2>Danh sách voucher</h2>
+        <table>
+            <thead>
+            <tr>
+                <th>Mã</th>
+                <th>Tên chương trình</th>
+                <th>Trạng thái</th>
+                <th>Tổng lượt</th>
+                <th>Đã dùng</th>
+                <th>Còn lại</th>
+                <th>Hết hạn</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="v : ${vouchers}">
+                <td th:text="${v.code}"></td>
+                <td th:text="${v.name}"></td>
+                <td>
+                    <span th:class="|badge ${v.status.name() == 'ACTIVE' ? 'active' : 'inactive'}|"
+                          th:text="${v.status}">
+                    </span>
+                </td>
+                <td th:text="${v.totalQuantity}"></td>
+                <td th:text="${v.usedQuantity}"></td>
+                <td th:text="${v.remainingQuantity}"></td>
+                <td th:text="${v.endAt}"></td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+
+    <div class="section">
+        <h2>Lịch sử áp mã</h2>
+        <p th:if="${#lists.isEmpty(histories)}">Chưa có người dùng nào áp mã.</p>
+        <table th:if="${!#lists.isEmpty(histories)}">
+            <thead>
+            <tr>
+                <th>Người dùng</th>
+                <th>Email</th>
+                <th>Mã voucher</th>
+                <th>Thời gian</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="h : ${histories}">
+                <td th:text="${h.user.fullName}"></td>
+                <td th:text="${h.user.email}"></td>
+                <td th:text="${h.voucher.code}"></td>
+                <td th:text="${h.usedAt}"></td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+</body>
+</html>
